@@ -9,6 +9,11 @@ TYPE E_FaultCode :
     LOW_FLOW := 3,
     PUMP_FAULT := 4,
     VALVE_FAULT := 5,
-    PUMP_INTERLOCK := 6
+    PUMP_INTERLOCK := 6,
+    EMPTY_TIMEOUT := 7,
+    NOT_CLEAN := 8,
+    DOSE_TIMEOUT := 9,
+    HEAT_TIMEOUT := 10,
+    WASH_TIMEOUT := 11
 ) INT;
 END_TYPE

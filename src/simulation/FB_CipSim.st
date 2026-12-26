@@ -9,6 +9,8 @@ VAR_INPUT
     xJamXV110 : BOOL;
     xJamXV120 : BOOL;
     xNoAirXV110 : BOOL;         // actuator air lost: the spring closes the valve
+    xNoCaustic : BOOL;          // concentrate drum empty
+    xNoSteam : BOOL;
     xPumpTrip : BOOL;
     xNoWater : BOOL;            // site water supply lost
     xBlockedLine : BOOL;        // supply flow drops to 30 %
@@ -16,7 +18,7 @@ END_VAR
 VAR_OUTPUT
     stIn : ST_SkidInputs;       // to the controller
     rVessel_L : REAL;
-    rDrained_L : REAL;          // total sent to drain
+    rDrained_L : REAL;          // total sent to drain through the vessel
     rWaterIn_L : REAL;          // total water taken in
     rSoil : REAL := 1.0;        // loose soil left on the vessel wall, 1 = dirty
 END_VAR
@@ -25,6 +27,7 @@ VAR
     fbXV102 : FB_SimValve;
     fbXV103 : FB_SimValve;
     fbXV104 : FB_SimValve;
+    fbXV105 : FB_SimValve;
     fbXV110 : FB_SimValve;
     fbXV120 : FB_SimValve;
     fbXV121 : FB_SimValve;
@@ -49,12 +52,14 @@ VAR
 END_VAR
 VAR CONSTANT
     rWaterRate_Lmin : REAL := 150.0;
+    rTankDrain_Lmin : REAL := 200.0;
     rDoseRate_Lmin : REAL := 10.0;
     rDoseStrength_kgL : REAL := 0.5;        // kg of chemical per litre of concentrate
     rMaxFlow_Lmin : REAL := 125.0;          // at 100 % speed
     rFlowTau_s : REAL := 1.5;
     rReturnRate_1min : REAL := 5.0;         // gravity return per litre held in the vessel
     rHeater_kW : REAL := 150.0;
+    rLoss_kWK : REAL := 0.2;                // heat lost to the room
     rCp_kJLK : REAL := 4.18;
     rAmbient_C : REAL := 20.0;
     rCondWater : REAL := 0.005;             // [mS/cm]
@@ -85,6 +90,7 @@ fbXV101(xCmd := stOut.xXV101, xJam := xJamXV101);
 fbXV102(xCmd := stOut.xXV102);
 fbXV103(xCmd := stOut.xXV103);
 fbXV104(xCmd := stOut.xXV104);
+fbXV105(xCmd := stOut.xXV105);
 fbXV110(xCmd := stOut.xXV110 AND NOT xNoAirXV110, xJam := xJamXV110);
 fbXV120(xCmd := stOut.xXV120, xJam := xJamXV120);
 fbXV121(xCmd := stOut.xXV121);
@@ -106,6 +112,9 @@ IF xNoWater THEN
     rWater_L := 0.0;
 END_IF
 rCaustic_L := rDoseRate_Lmin / 60.0 * GVL_Const.rDt_s * fbXV102.rPos;
+IF xNoCaustic THEN
+    rCaustic_L := 0.0;
+END_IF
 rAcid_L := rDoseRate_Lmin / 60.0 * GVL_Const.rDt_s * fbXV103.rPos;
 rMoved := rWater_L + rCaustic_L + rAcid_L;
 rTankT_C := (rTankT_C * rTank_L + rAmbient_C * rMoved) / (rTank_L + rMoved + 0.001);
@@ -113,8 +122,21 @@ rTank_L := rTank_L + rMoved;
 rWaterIn_L := rWaterIn_L + rWater_L;
 rTankCaustic_kg := rTankCaustic_kg + rCaustic_L * rDoseStrength_kgL;
 rTankAcid_kg := rTankAcid_kg + rAcid_L * rDoseStrength_kgL;
-rTankT_C := MIN(95.0, rTankT_C
-    + rHeater_kW * fbXV104.rPos * GVL_Const.rDt_s / (rCp_kJLK * MAX(rTank_L, 20.0)));
+IF NOT xNoSteam THEN
+    rTankT_C := MIN(95.0, rTankT_C
+        + rHeater_kW * fbXV104.rPos * GVL_Const.rDt_s / (rCp_kJLK * MAX(rTank_L, 20.0)));
+END_IF
+
+rTankT_C := rTankT_C - (rTankT_C - rAmbient_C) * rLoss_kWK * GVL_Const.rDt_s
+    / (rCp_kJLK * MAX(rTank_L, 20.0));
+
+// Tank bottom drain
+rReturn_L := MIN(rTank_L, rTankDrain_Lmin / 60.0 * GVL_Const.rDt_s * fbXV105.rPos);
+rFrac := rReturn_L / MAX(rTank_L, 0.001);
+rTank_L := rTank_L - rReturn_L;
+rTankCaustic_kg := rTankCaustic_kg * (1.0 - rFrac);
+rTankAcid_kg := rTankAcid_kg * (1.0 - rFrac);
+rTankSoil := rTankSoil * (1.0 - rFrac);
 
 // Tank to vessel
 rSupply_L := MIN(rTank_L, rFlow_Lmin / 60.0 * GVL_Const.rDt_s);
@@ -169,6 +191,14 @@ ELSE
 END_IF
 stIn.xXV101_Open := fbXV101.xLsOpen;
 stIn.xXV101_Closed := fbXV101.xLsClosed;
+stIn.xXV102_Open := fbXV102.xLsOpen;
+stIn.xXV102_Closed := fbXV102.xLsClosed;
+stIn.xXV103_Open := fbXV103.xLsOpen;
+stIn.xXV103_Closed := fbXV103.xLsClosed;
+stIn.xXV104_Open := fbXV104.xLsOpen;
+stIn.xXV104_Closed := fbXV104.xLsClosed;
+stIn.xXV105_Open := fbXV105.xLsOpen;
+stIn.xXV105_Closed := fbXV105.xLsClosed;
 stIn.xXV110_Open := fbXV110.xLsOpen;
 stIn.xXV110_Closed := fbXV110.xLsClosed;
 stIn.xXV120_Open := fbXV120.xLsOpen;

@@ -27,8 +27,11 @@ import traceback
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[0])))
 SRC = os.path.join(ROOT, "src")
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+from sfc_to_plcopen import build_xml, has_sfc  # noqa: E402
+
 TASK_INTERVAL_MS = "100"
-TEST_TIMEOUT_S = 120
+TEST_TIMEOUT_S = 900
 
 # Tried in this order. The newest installed version is used.
 DEVICES = [
@@ -62,7 +65,7 @@ def read_sources():
             with io.open(os.path.join(folder, file_name), encoding="utf-8") as f:
                 text = f.read().replace("\r\n", "\n")
             objects.append(split_source(file_name[:-3], text))
-    order = {"DUT": 0, "GVL": 1, "FUNCTION_BLOCK": 2, "PROGRAM": 3}
+    order = {"DUT": 0, "GVL": 1, "FUNCTION_BLOCK": 2, "SFC": 2, "PROGRAM": 3}
     return sorted(objects, key=lambda o: (order[o[1]], o[0]))
 
 
@@ -76,6 +79,8 @@ def split_source(name, text):
     if keyword == "VAR_GLOBAL":
         return name, "GVL", text, None
     end = re.search(r"^END_%s\s*\Z" % keyword, text, re.M)
+    if keyword == "FUNCTION_BLOCK" and has_sfc(text):
+        return name, "SFC", text[:text.index("INITIAL_STEP")].rstrip() + "\n", build_xml(text)
     blocks = list(re.finditer(r"^END_VAR[ \t]*$", text, re.M))
     if not end or not blocks:
         raise ValueError("%s.st: END_%s or END_VAR not found" % (name, keyword))
@@ -97,6 +102,14 @@ def find_plc(project):
     return [o for o in project.get_children(False) if o.is_device][0]
 
 
+def import_sfc(app, folder, name, declaration, xml):
+    file_name = os.path.join(folder, name + ".xml")
+    with io.open(file_name, "w", encoding="utf-8") as f:
+        f.write(u"%s" % xml)
+    app.import_xml(file_name)
+    app.find(name, False)[0].textual_declaration.replace(declaration)
+
+
 def create_project(path, base, report):
     if os.path.exists(path):
         os.remove(path)
@@ -113,6 +126,10 @@ def create_project(path, base, report):
 
     count = 0
     for name, kind, declaration, implementation in read_sources():
+        if kind == "SFC":
+            import_sfc(app, os.path.dirname(path), name, declaration, implementation)
+            count += 1
+            continue
         if kind == "DUT":
             obj = app.create_dut(name)
         elif kind == "GVL":
@@ -178,12 +195,13 @@ def run_tests(project, app, report):
         start = time.time()
         while session.read_value("PRG_Tests.xDone").upper() != "TRUE":
             if time.time() - start > TEST_TIMEOUT_S:
-                raise RuntimeError("PRG_Tests.xDone still FALSE after %d s, scenario %s" % (
-                    TEST_TIMEOUT_S, session.read_value("PRG_Tests.iScenario")))
+                raise RuntimeError("PRG_Tests.xDone still FALSE after %d s, scenarios %s and %s" % (
+                    TEST_TIMEOUT_S, session.read_value("PRG_TestsRinse.iScenario"),
+                    session.read_value("PRG_TestsCip.iScenario")))
             system.delay(500)
-        passed = read_int(session, "PRG_Tests.fbCheck.iPassed")
-        failed = read_int(session, "PRG_Tests.fbCheck.iFailed")
-        first = session.read_value("PRG_Tests.fbCheck.sFirstFailed")
+        passed = read_int(session, "PRG_Tests.iPassed")
+        failed = read_int(session, "PRG_Tests.iFailed")
+        first = session.read_value("PRG_Tests.sFirstFailed")
         report.line("Tests: iPassed = %s, iFailed = %s, sFirstFailed = %s (%.0f s)" % (
             passed, failed, first, time.time() - start))
         session.stop()

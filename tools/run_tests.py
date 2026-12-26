@@ -12,19 +12,25 @@ def main():
     except StError as e:
         print("BUILD ERROR", e)
         return 2
-    prg = lib.new("PRG_Tests")
-    check = prg.fbCheck
-    prg.iScansPerCycle = 1
-    scans = passed = failed = 0
-    while not prg.xDone and scans < 500_000:
-        prg()
+    total = lib.new("PRG_Tests")
+    parts = [lib.new("PRG_TestsRinse"), lib.new("PRG_TestsCip")]
+    seen = {}
+    for p in parts:
+        p.iScansPerCycle = 1  # so that no result is missed
+    scans = 0
+    while not total.xDone and scans < 1_000_000:
+        total()
         scans += 1
-        if check.iPassed + check.iFailed > passed + failed:
-            ok = check.iFailed == failed
-            passed, failed = check.iPassed, check.iFailed
-            print("PASS" if ok else "FAIL", check.sName)
-    print(f"\n{passed} passed, {failed} failed, {scans / 600:.0f} simulated minutes")
-    return 0 if prg.xDone and failed == 0 else 1
+        for p in parts:
+            c = p.fbCheck
+            before = seen.get(p, (0, 0))
+            if (c.iPassed, c.iFailed) != before:
+                print("PASS" if c.iFailed == before[1] else "FAIL", c.sName)
+                seen[p] = (c.iPassed, c.iFailed)
+    print(f"\n{total.iPassed} passed, {total.iFailed} failed")
+    if total.iFailed:
+        print("First failure:", total.sFirstFailed)
+    return 0 if total.xDone and total.iFailed == 0 else 1
 
 
 if __name__ == "__main__":

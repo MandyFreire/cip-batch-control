@@ -1,98 +1,193 @@
-// CIP skid controller: phase -> interlocks -> equipment modules -> outputs.
+// CIP skid controller: recipe -> phases -> interlocks -> equipment modules.
 FUNCTION_BLOCK FB_CipControl
 VAR_INPUT
-    xStart : BOOL;
+    xStart : BOOL;              // operator commands, rising edge
     xHold : BOOL;
     xRestart : BOOL;
     xStop : BOOL;
     xAbort : BOOL;
     xReset : BOOL;
-    stParams : ST_PreRinseParams;
+    stRecipe : ST_CipRecipe;
     stIn : ST_SkidInputs;
 END_VAR
 VAR_OUTPUT
     stOut : ST_SkidOutputs;
-    eState : E_PhaseState := E_PhaseState.IDLE;
+    eState : E_PackMLState := E_PackMLState.IDLE;
     eFault : E_FaultCode := E_FaultCode.NONE;
+    iPhase : INT;               // 0 idle, 1..5 running phase, 6 complete
 END_VAR
 VAR
-    fbPreRinse : FB_PhasePreRinse;
-    fbXV101 : FB_Valve;
-    fbXV110 : FB_Valve;
-    fbXV120 : FB_Valve;
-    fbXV121 : FB_Valve;
-    fbP100 : FB_Pump;
-    stStatus : ST_SkidStatus;
-    xPumpPermit : BOOL;
+    fbRecipe : FB_RecipeCip;
+    fbPreRinse : FB_PhaseRinse;
+    fbCaustic : FB_PhaseWash;
+    fbInterRinse : FB_PhaseRinse;
+    fbAcid : FB_PhaseWash;
+    fbFinalRinse : FB_PhaseRinse;
+    fbEquipment : FB_Equipment;
+    fbStart : R_TRIG;
+    fbHold : R_TRIG;
+    fbRestart : R_TRIG;
+    fbStop : R_TRIG;
+    fbAbort : R_TRIG;
+    fbReset : R_TRIG;
+    ePhase : E_PhaseState := E_PhaseState.IDLE;     // state of the active phase
+    iPhaseDone : INT;
+    xEnded : BOOL;              // stopped or aborted, waiting for a reset
+    xBetween : BOOL;            // one phase is over and the next has not started
+    xEquipmentOk : BOOL;
+    xHoldKept : BOOL;           // commands given between two phases
+    xStopKept : BOOL;
+    xAbortKept : BOOL;
+    xHoldCmd : BOOL;
+    xStopCmd : BOOL;
+    xAbortCmd : BOOL;
+    stRequest : ST_SkidRequest;
+    stNoRequest : ST_SkidRequest;
 END_VAR
 
-// Pump interlocks: liquid in the tank and an open path out and back.
-xPumpPermit := stIn.rLT100_L > GVL_Const.rTankLowLow_L
-    AND stIn.xXV110_Open AND (stIn.xXV120_Open OR stIn.xXV121_Open);
+fbStart(CLK := xStart);
+fbHold(CLK := xHold);
+fbRestart(CLK := xRestart);
+fbStop(CLK := xStop);
+fbAbort(CLK := xAbort);
+fbReset(CLK := xReset);
 
-stStatus.rLevel_L := stIn.rLT100_L;
-stStatus.rFlow_Lmin := stIn.rFT100_Lmin;
-stStatus.rReturnCond_mScm := stIn.rAT100_mScm;
-stStatus.xPumpStopped := NOT stIn.xP100_Running;
-stStatus.xPumpPermit := xPumpPermit;
-stStatus.xPumpFault := fbP100.xFault;
-stStatus.xValveFault := fbXV101.xFault OR fbXV110.xFault OR fbXV120.xFault OR fbXV121.xFault;
-stStatus.xFillClosed := fbXV101.xClosed;
-stStatus.xSupplyOpen := fbXV110.xOpened;
-stStatus.xSupplyClosed := fbXV110.xClosed;
-stStatus.xDrainOpen := fbXV120.xOpened;
-stStatus.xDrainClosed := fbXV120.xClosed;
-stStatus.xRecircClosed := fbXV121.xClosed;
+CASE iPhase OF
+    1: ePhase := fbPreRinse.eState;
+    2: ePhase := fbCaustic.eState;
+    3: ePhase := fbInterRinse.eState;
+    4: ePhase := fbAcid.eState;
+    5: ePhase := fbFinalRinse.eState;
+ELSE
+    ePhase := E_PhaseState.IDLE;
+END_CASE
+xEnded := ePhase = E_PhaseState.STOPPED OR ePhase = E_PhaseState.ABORTED;
+iPhaseDone := 0;
+IF ePhase = E_PhaseState.COMPLETE THEN
+    iPhaseDone := iPhase;
+END_IF
 
+// A command that arrives between two phases is kept for the next one.
+xBetween := iPhase >= 1 AND iPhase <= 5
+    AND (ePhase = E_PhaseState.IDLE OR ePhase = E_PhaseState.COMPLETE);
+xHoldKept := xHoldKept OR (xBetween AND fbHold.Q);
+xHoldCmd := NOT xBetween AND (fbHold.Q OR xHoldKept);
+xStopKept := xStopKept OR (xBetween AND fbStop.Q);
+xStopCmd := NOT xBetween AND (fbStop.Q OR xStopKept);
+xAbortKept := xAbortKept OR (xBetween AND fbAbort.Q);
+xAbortCmd := NOT xBetween AND (fbAbort.Q OR xAbortKept);
+IF NOT xBetween THEN
+    xHoldKept := FALSE;
+    xStopKept := FALSE;
+    xAbortKept := FALSE;
+END_IF
+
+xEquipmentOk := NOT fbEquipment.stStatus.xValveFault AND NOT fbEquipment.stStatus.xPumpFault;
+fbRecipe(
+    SFCReset := xEnded AND fbReset.Q,
+    xStart := fbStart.Q AND xEquipmentOk,
+    xReset := fbReset.Q,
+    iPhaseDone := iPhaseDone);
+iPhase := fbRecipe.iPhase;
+
+// A phase that is not selected is kept in reset.
 fbPreRinse(
-    xStart := xStart,
-    xHold := xHold,
-    xRestart := xRestart,
-    xStop := xStop,
-    xAbort := xAbort,
-    xReset := xReset,
-    stParams := stParams,
-    stStatus := stStatus);
-eState := fbPreRinse.eState;
-eFault := fbPreRinse.eFault;
+    xStart := iPhase = 1 AND xEquipmentOk,
+    xHold := xHoldCmd,
+    xRestart := fbRestart.Q,
+    xStop := xStopCmd,
+    xAbort := xAbortCmd,
+    xReset := fbReset.Q OR iPhase <> 1,
+    stParams := stRecipe.stPreRinse,
+    stStatus := fbEquipment.stStatus);
+fbCaustic(
+    xStart := iPhase = 2 AND xEquipmentOk,
+    xHold := xHoldCmd,
+    xRestart := fbRestart.Q,
+    xStop := xStopCmd,
+    xAbort := xAbortCmd,
+    xReset := fbReset.Q OR iPhase <> 2,
+    stParams := stRecipe.stCaustic,
+    stStatus := fbEquipment.stStatus);
+fbInterRinse(
+    xStart := iPhase = 3 AND xEquipmentOk,
+    xHold := xHoldCmd,
+    xRestart := fbRestart.Q,
+    xStop := xStopCmd,
+    xAbort := xAbortCmd,
+    xReset := fbReset.Q OR iPhase <> 3,
+    stParams := stRecipe.stInterRinse,
+    stStatus := fbEquipment.stStatus);
+fbAcid(
+    xStart := iPhase = 4 AND xEquipmentOk,
+    xHold := xHoldCmd,
+    xRestart := fbRestart.Q,
+    xStop := xStopCmd,
+    xAbort := xAbortCmd,
+    xReset := fbReset.Q OR iPhase <> 4,
+    stParams := stRecipe.stAcid,
+    stStatus := fbEquipment.stStatus);
+fbFinalRinse(
+    xStart := iPhase = 5 AND xEquipmentOk,
+    xHold := xHoldCmd,
+    xRestart := fbRestart.Q,
+    xStop := xStopCmd,
+    xAbort := xAbortCmd,
+    xReset := fbReset.Q OR iPhase <> 5,
+    stParams := stRecipe.stFinalRinse,
+    stStatus := fbEquipment.stStatus);
 
-fbXV101(
-    xOpenReq := fbPreRinse.stRequest.xFill,
-    xPermit := stIn.rLT100_L < GVL_Const.rTankHighHigh_L,
-    xLsOpen := stIn.xXV101_Open,
-    xLsClosed := stIn.xXV101_Closed,
-    xReset := xReset);
-fbXV110(
-    xOpenReq := fbPreRinse.stRequest.xSupply,
-    xLsOpen := stIn.xXV110_Open,
-    xLsClosed := stIn.xXV110_Closed,
-    xReset := xReset);
-// Return valves: never both open, so a rinse cannot reach the CIP tank.
-fbXV120(
-    xOpenReq := fbPreRinse.stRequest.xDrain,
-    xPermit := stIn.xXV121_Closed,
-    xLsOpen := stIn.xXV120_Open,
-    xLsClosed := stIn.xXV120_Closed,
-    xReset := xReset);
-fbXV121(
-    xOpenReq := fbPreRinse.stRequest.xRecirc,
-    xPermit := stIn.xXV120_Closed,
-    xLsOpen := stIn.xXV121_Open,
-    xLsClosed := stIn.xXV121_Closed,
-    xReset := xReset);
-fbP100(
-    rSpeedReq_pct := fbPreRinse.stRequest.rPumpSpeed_pct,
-    xPermit := xPumpPermit,
-    xRunFb := stIn.xP100_Running,
-    xReset := xReset);
+CASE iPhase OF
+    1:
+        ePhase := fbPreRinse.eState;
+        eFault := fbPreRinse.eFault;
+        stRequest := fbPreRinse.stRequest;
+    2:
+        ePhase := fbCaustic.eState;
+        eFault := fbCaustic.eFault;
+        stRequest := fbCaustic.stRequest;
+    3:
+        ePhase := fbInterRinse.eState;
+        eFault := fbInterRinse.eFault;
+        stRequest := fbInterRinse.stRequest;
+    4:
+        ePhase := fbAcid.eState;
+        eFault := fbAcid.eFault;
+        stRequest := fbAcid.stRequest;
+    5:
+        ePhase := fbFinalRinse.eState;
+        eFault := fbFinalRinse.eFault;
+        stRequest := fbFinalRinse.stRequest;
+ELSE
+    ePhase := E_PhaseState.IDLE;
+    eFault := E_FaultCode.NONE;
+    IF fbEquipment.stStatus.xValveFault THEN
+        eFault := E_FaultCode.VALVE_FAULT;
+    ELSIF fbEquipment.stStatus.xPumpFault THEN
+        eFault := E_FaultCode.PUMP_FAULT;
+    END_IF
+    stRequest := stNoRequest;
+END_CASE
 
-stOut.xXV101 := fbXV101.xOut;
-stOut.xXV102 := FALSE;          // chemical dosing and heating come with the wash phases
-stOut.xXV103 := FALSE;
-stOut.xXV104 := FALSE;
-stOut.xXV110 := fbXV110.xOut;
-stOut.xXV120 := fbXV120.xOut;
-stOut.xXV121 := fbXV121.xOut;
-stOut.xP100_Run := fbP100.xRun;
-stOut.rP100_Speed_pct := fbP100.rSpeed_pct;
+fbEquipment(stRequest := stRequest, stIn := stIn, xReset := fbReset.Q);
+stOut := fbEquipment.stOut;
+
+// Skid state for the line and the operator, in PackML terms.
+IF iPhase = 0 THEN
+    eState := E_PackMLState.IDLE;
+ELSIF iPhase = 6 THEN
+    eState := E_PackMLState.COMPLETE;
+ELSE
+    CASE ePhase OF
+        E_PhaseState.HOLDING: eState := E_PackMLState.HOLDING;
+        E_PhaseState.HELD: eState := E_PackMLState.HELD;
+        E_PhaseState.RESTARTING: eState := E_PackMLState.UNHOLDING;
+        E_PhaseState.STOPPING: eState := E_PackMLState.STOPPING;
+        E_PhaseState.STOPPED: eState := E_PackMLState.STOPPED;
+        E_PhaseState.ABORTING: eState := E_PackMLState.ABORTING;
+        E_PhaseState.ABORTED: eState := E_PackMLState.ABORTED;
+    ELSE
+        eState := E_PackMLState.EXECUTE;    // running, or between two phases
+    END_CASE
+END_IF
 END_FUNCTION_BLOCK

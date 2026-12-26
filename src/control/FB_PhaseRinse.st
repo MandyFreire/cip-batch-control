@@ -1,6 +1,7 @@
-// Pre-rinse: fill the CIP tank with water and send a fixed volume through the
-// vessel to drain, to remove loose soil before the caustic wash.
-FUNCTION_BLOCK FB_PhasePreRinse
+// Rinse: empty the tank, fill it with water and send it once through the vessel to
+// drain. Ends on volume, or on volume and return conductivity.
+// Used for the pre-rinse, the intermediate rinse and the final rinse.
+FUNCTION_BLOCK FB_PhaseRinse
 VAR_INPUT
     xStart : BOOL;
     xHold : BOOL;
@@ -8,7 +9,7 @@ VAR_INPUT
     xStop : BOOL;
     xAbort : BOOL;
     xReset : BOOL;
-    stParams : ST_PreRinseParams;
+    stParams : ST_RinseParams;
     stStatus : ST_SkidStatus;
 END_VAR
 VAR_OUTPUT
@@ -26,10 +27,11 @@ VAR
     rStep_s : REAL;             // time in the current step
     rState_s : REAL;            // time in the current state
     rLowFlow_s : REAL;
+    rCondOk_s : REAL;           // time with the return water below the limit
 END_VAR
 
 fbReset(CLK := xReset);
-IF fbReset.Q THEN
+IF fbReset.Q OR eState = E_PhaseState.IDLE THEN
     eFault := E_FaultCode.NONE;
 END_IF
 
@@ -57,6 +59,10 @@ eState := fbCore.eState;
 // Every request is rebuilt in each scan: what a state does not ask for is off.
 xDone := FALSE;
 stRequest.xFill := FALSE;
+stRequest.xCaustic := FALSE;
+stRequest.xAcid := FALSE;
+stRequest.xSteam := FALSE;
+stRequest.xEmptyTank := FALSE;
 stRequest.xSupply := FALSE;
 stRequest.xDrain := FALSE;
 stRequest.xRecirc := FALSE;
@@ -74,12 +80,23 @@ CASE eState OF
         rRinsed_L := 0.0;
         rStep_s := 0.0;
         rLowFlow_s := 0.0;
+        rCondOk_s := 0.0;
         xTopUp := FALSE;
 
     E_PhaseState.RUNNING:
         rStep_s := rStep_s + GVL_Const.rDt_s;
         CASE iStep OF
-            0:  // fill the tank
+            0:  // get rid of what a previous phase or an abort left in the tank
+                stRequest.xEmptyTank := TRUE;
+                IF stStatus.rLevel_L < GVL_Const.rTankEmpty_L THEN
+                    iStep := 5;
+                    rStep_s := 0.0;
+                ELSIF rStep_s > stParams.rEmptyTimeout_s THEN
+                    eFault := E_FaultCode.EMPTY_TIMEOUT;
+                    rStep_s := 0.0;
+                END_IF
+
+            5:  // fill the tank
                 stRequest.xFill := TRUE;
                 IF stStatus.rLevel_L >= stParams.rFillLevel_L THEN
                     iStep := 10;
@@ -100,7 +117,7 @@ CASE eState OF
                     rStep_s := 0.0;
                 END_IF
 
-            20: // rinse until the target volume has passed
+            20: // rinse until the volume has passed and the water comes back clean
                 stRequest.xSupply := TRUE;
                 stRequest.xDrain := TRUE;
                 stRequest.rPumpSpeed_pct := stParams.rPumpSpeed_pct;
@@ -120,20 +137,34 @@ CASE eState OF
                     rLowFlow_s := 0.0;
                 END_IF
 
+                IF stParams.rCondLimit_mScm <= 0.0
+                    OR stStatus.rReturnCond_mScm < stParams.rCondLimit_mScm THEN
+                    rCondOk_s := rCondOk_s + GVL_Const.rDt_s;
+                ELSE
+                    rCondOk_s := 0.0;
+                END_IF
+
                 IF NOT stStatus.xPumpPermit THEN
                     eFault := E_FaultCode.PUMP_INTERLOCK;
                 ELSIF rLowFlow_s > stParams.rLowFlowDelay_s THEN
                     eFault := E_FaultCode.LOW_FLOW;
-                ELSIF rRinsed_L >= stParams.rRinseVolume_L THEN
+                ELSIF rRinsed_L >= stParams.rRinseVolume_L AND rCondOk_s >= stParams.rCondHold_s THEN
                     iStep := 30;
                     rStep_s := 0.0;
+                ELSIF rRinsed_L > stParams.rMaxVolume_L THEN
+                    eFault := E_FaultCode.NOT_CLEAN;
+                    rRinsed_L := 0.0;   // a restart allows one more maximum volume
                 END_IF
 
             30: // pump off, let the vessel drain
                 stRequest.xDrain := TRUE;
                 IF rStep_s >= stParams.rDrainTime_s THEN
-                    xDone := TRUE;
+                    iStep := 40;
+                    rStep_s := 0.0;
                 END_IF
+
+            40: // complete only with every valve confirmed closed
+                xDone := stStatus.xAllClosed;
         END_CASE
 
     E_PhaseState.HOLDING:
@@ -141,9 +172,9 @@ CASE eState OF
         stRequest.xSupply := NOT stStatus.xPumpStopped;
         stRequest.xDrain := NOT stStatus.xPumpStopped;
         rLowFlow_s := 0.0;
+        rCondOk_s := 0.0;
         // A stuck valve must not trap the phase here: it ends HELD with the fault shown.
-        xDone := (stStatus.xPumpStopped AND stStatus.xFillClosed
-            AND stStatus.xSupplyClosed AND stStatus.xDrainClosed)
+        xDone := (stStatus.xPumpStopped AND stStatus.xAllClosed)
             OR rState_s > stParams.rPathTimeout_s;
 
     E_PhaseState.HELD:
@@ -152,7 +183,7 @@ CASE eState OF
     E_PhaseState.RESTARTING:
         // Rebuild the path that the interrupted step needs, then resume it.
         CASE iStep OF
-            0:
+            0, 5, 40:
                 xDone := TRUE;
             10, 20:
                 stRequest.xSupply := TRUE;
@@ -171,13 +202,12 @@ CASE eState OF
         stRequest.xSupply := NOT stStatus.xPumpStopped;
         stRequest.xDrain := rState_s < stParams.rDrainTime_s;
         xDone := (rState_s >= stParams.rDrainTime_s AND stStatus.xPumpStopped
-            AND stStatus.xSupplyClosed AND stStatus.xDrainClosed)
+            AND stStatus.xAllClosed)
             OR rState_s > stParams.rDrainTime_s + stParams.rPathTimeout_s;
 
     E_PhaseState.ABORTING:
         // Everything off at once.
-        xDone := (stStatus.xPumpStopped AND stStatus.xFillClosed
-            AND stStatus.xSupplyClosed AND stStatus.xDrainClosed)
+        xDone := (stStatus.xPumpStopped AND stStatus.xAllClosed)
             OR rState_s > stParams.rPathTimeout_s;
 END_CASE
 END_FUNCTION_BLOCK

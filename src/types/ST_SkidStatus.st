@@ -3,16 +3,16 @@ TYPE ST_SkidStatus :
 STRUCT
     rLevel_L : REAL;
     rFlow_Lmin : REAL;
+    rTankTemp_C : REAL;
+    rReturnTemp_C : REAL;
     rReturnCond_mScm : REAL;
     xPumpStopped : BOOL;
     xPumpPermit : BOOL;         // all pump interlocks healthy
     xPumpFault : BOOL;
     xValveFault : BOOL;
-    xFillClosed : BOOL;
+    xAllClosed : BOOL;          // every valve confirmed closed
     xSupplyOpen : BOOL;
-    xSupplyClosed : BOOL;
     xDrainOpen : BOOL;
-    xDrainClosed : BOOL;
-    xRecircClosed : BOOL;
+    xRecircOpen : BOOL;
 END_STRUCT
 END_TYPE

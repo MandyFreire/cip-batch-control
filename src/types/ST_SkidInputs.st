@@ -9,6 +9,14 @@ STRUCT
     xP100_Running : BOOL;       // supply pump run feedback
     xXV101_Open : BOOL;         // water fill valve, open limit switch
     xXV101_Closed : BOOL;
+    xXV102_Open : BOOL;         // caustic dosing
+    xXV102_Closed : BOOL;
+    xXV103_Open : BOOL;         // acid dosing
+    xXV103_Closed : BOOL;
+    xXV104_Open : BOOL;         // steam
+    xXV104_Closed : BOOL;
+    xXV105_Open : BOOL;         // tank bottom drain
+    xXV105_Closed : BOOL;
     xXV110_Open : BOOL;         // supply valve to the vessel
     xXV110_Closed : BOOL;
     xXV120_Open : BOOL;         // return valve to drain

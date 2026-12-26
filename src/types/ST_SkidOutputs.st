@@ -6,6 +6,7 @@ STRUCT
     xXV102 : BOOL;              // caustic concentrate dosing
     xXV103 : BOOL;              // acid concentrate dosing
     xXV104 : BOOL;              // steam to tank heater
+    xXV105 : BOOL;              // tank bottom drain
     xXV110 : BOOL;              // supply to the vessel
     xXV120 : BOOL;              // return to drain
     xXV121 : BOOL;              // return to CIP tank

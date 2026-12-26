@@ -37,6 +37,13 @@ class Struct:
         return new
 
 
+class Step:
+    """SFC step, with its active flag."""
+
+    def __init__(self):
+        self.x = False
+
+
 class RTrig:
     def __init__(self):
         self.CLK = self.Q = self.last = False
@@ -57,6 +64,7 @@ def limit(lo, x, hi):
 class Library:
     def __init__(self, folder):
         self.enums, self.structs, self.gvls, self.pous = {}, {}, {}, {}
+        self.programs = {}
         files = sorted(Path(folder).rglob("*.st"))
         parsers = [Parser(self, f) for f in files]
         for p in parsers:
@@ -74,15 +82,22 @@ class Library:
             value = min(self.enums[typ].values()) if init is None else init
             return lambda: value
         if typ in self.structs:
-            fields = self.structs[typ]
-            return lambda: Struct({n: self.factory(t, i) for n, (t, i, _) in fields.items()})
+            fields, init = self.structs[typ], init or {}
+            return lambda: Struct({n: self.factory(t, init.get(n, i))
+                                   for n, (t, i, _) in fields.items()})
+        if typ == "STEP":
+            return Step
         if typ == "R_TRIG":
             return RTrig
         return lambda: self.new(typ)
 
     def new(self, name):
+        if name in self.programs:
+            return self.programs[name]
         cls = self.pous[name]["cls"]
         obj = cls()
+        if self.pous[name]["program"]:
+            self.programs[name] = obj  # a program exists once
         for n, (t, i, _) in self.pous[name]["vars"].items():
             setattr(obj, n, self.factory(t, i)())
         return obj
@@ -92,6 +107,8 @@ class Library:
             return self.structs[typ]
         if typ == "R_TRIG":
             return {"CLK": ("BOOL", None, "VAR_INPUT"), "Q": ("BOOL", None, "VAR_OUTPUT")}
+        if typ == "STEP":
+            return {"x": ("BOOL", None, "VAR_OUTPUT")}
         if typ in self.pous:
             return self.pous[typ]["vars"]
         return None
@@ -176,12 +193,36 @@ class Parser:
                         self.fail(f"{n} declared twice")
                     self.vars[n] = v
                     self.pending.append((self.vars, n))
-            self.lib.pous[self.name] = {"vars": self.vars}
+            self.lib.pous[self.name] = {"vars": self.vars, "program": head == "PROGRAM"}
+            self.find_steps()
             self.start, self.end = self.i, "END_" + head
         else:
             self.fail(f"unexpected {head!r}")
         if self.path.stem != self.name:
             self.fail(f"file name does not match {self.name}")
+
+    def find_steps(self):
+        """Declares the steps of an SFC body, so that expressions can use them."""
+        for k, tok in enumerate(self.toks):
+            if tok[1] in ("INITIAL_STEP", "STEP"):
+                self.vars[self.toks[k + 1][1]] = ("STEP", None, "STEP")
+
+    def struct_init(self, typ):
+        """(name := constant, ...) as the initial value of a structure."""
+        fields, out = self.lib.structs[typ], {}
+        self.take("(")
+        while True:
+            n = self.ident()
+            if n not in fields:
+                self.fail(f"{typ} has no member {n}")
+            self.take(":=")
+            code, got = self.expr()
+            self.check(fields[n][0], got)
+            out[n] = eval(code, {"f32": f32})
+            if not self.accept(","):
+                break
+        self.take(")")
+        return out
 
     def var_block(self, section, end):
         out = {}
@@ -212,6 +253,10 @@ class Parser:
             if init is not None:
                 self.i = init
                 self.vars_backup, self.vars = getattr(self, "vars", {}), {}
+                if typ in self.lib.structs:
+                    table[n] = (typ, self.struct_init(typ), section)
+                    self.vars = self.vars_backup
+                    continue
                 code, got = self.expr()
                 self.vars = self.vars_backup
                 self.check(typ, got)
@@ -221,7 +266,8 @@ class Parser:
         if self.name not in self.lib.pous:
             return
         self.i = self.start
-        lines = self.statements({self.end}, 1)
+        sfc = self.peek() == "INITIAL_STEP"
+        lines = self.sfc_body() if sfc else self.statements({self.end}, 1)
         self.take(self.end)
         if self.toks[self.i][0] != "eof":
             self.fail("text after the end of the unit")
@@ -231,6 +277,60 @@ class Parser:
             env[g] = Struct({n: self.lib.factory(t, i) for n, (t, i, _) in table.items()})
         exec(compile(src, str(self.path), "exec"), env)
         self.lib.pous[self.name]["cls"] = type(self.name, (), {"__call__": env["__call__"]})
+
+    def sfc_body(self):
+        """Chart with one active step. Order in a scan, as in CODESYS: actions of
+        the step that has just been left, actions of the active step, transition."""
+        steps, moves, actions, initial = {}, [], {}, None
+        while self.peek() != self.end:
+            word = self.take()
+            if word in ("INITIAL_STEP", "STEP"):
+                n = self.ident()
+                self.take(":")
+                steps[n] = []
+                while not self.accept("END_STEP"):
+                    steps[n].append(self.ident())
+                    for t in ("(", "N", ")", ";"):
+                        self.take(t)
+                initial = n if word == "INITIAL_STEP" else initial
+            elif word == "TRANSITION":
+                self.take("FROM")
+                a = self.ident()
+                self.take("TO")
+                b = self.ident()
+                self.take(":=")
+                moves.append((a, b, self.bool_expr()))
+                self.take(";")
+                self.take("END_TRANSITION")
+            elif word == "ACTION":
+                n = self.ident()
+                self.take(":")
+                actions[n] = self.statements({"END_ACTION"}, 2)
+                self.take("END_ACTION")
+            else:
+                self.fail(f"unexpected {word!r}")
+        for a, b, _ in moves:
+            if a not in steps or b not in steps:
+                self.fail(f"unknown step in {a} -> {b}")
+        out = ["    if not hasattr(self, 'step'):",
+               f"        self.step, self.left = {initial!r}, None"]
+        if "SFCReset" in self.vars:
+            out += [f"    if self.SFCReset and self.step != {initial!r}:",
+                    f"        self.left, self.step = self.step, {initial!r}"]
+        for n in steps:
+            out.append(f"    self.{n}.x = self.step == {n!r}")
+        for who in ("left", "step"):
+            for n, acts in steps.items():
+                out.append(f"    if self.{who} == {n!r}:")
+                for a in acts:
+                    if a not in actions:
+                        self.fail(f"unknown action {a}")
+                    out += actions[a]
+        out.append("    self.left = None")
+        for k, (a, b, cond) in enumerate(moves):
+            out.append(f"    {'elif' if k else 'if'} self.step == {a!r} and {cond}:")
+            out.append(f"        self.left, self.step = {a!r}, {b!r}")
+        return out
 
     # statements
     def statements(self, ends, depth):
@@ -385,12 +485,15 @@ class Parser:
 
     def reference(self, write=False):
         n = self.ident()
-        if n not in self.vars:
+        if n in self.lib.pous and self.lib.pous[n]["program"]:
+            typ, code = n, f"lib.new({n!r})"
+        elif n not in self.vars:
             self.fail(f"unknown name {n}")
-        typ, _, section = self.vars[n]
-        if write and section == "CONSTANT":
-            self.fail(f"{n} is a constant")
-        code, depth = f"self.{n}", 0
+        else:
+            typ, _, section = self.vars[n]
+            if write and section in ("CONSTANT", "STEP"):
+                self.fail(f"{n} cannot be written")
+            code = f"self.{n}"
         while self.accept("."):
             m = self.ident()
             members = self.lib.members(typ)

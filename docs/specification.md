@@ -6,10 +6,10 @@ document describes the simulated skid, its recipe, its interlocks and its states
 Setpoints are design assumptions for a simulation. In a real plant they come from
 cleaning validation.
 
-**Status.** The pre-rinse phase, the state engine and the simulator are
-implemented. They build with the CODESYS 3.5.15.50 compiler in Altus MasterTool IEC
-XE 3.34 (0 errors, 0 warnings) and pass all 85 checks in its simulation mode. Parts
-marked *planned* are specified here and not coded yet.
+**Status.** Everything described here is implemented and passes the tests in
+`tools/`, except the operator screen. The first version (pre-rinse only) was also
+built and tested with the CODESYS 3.5.15.50 compiler in Altus MasterTool IEC XE 3.34.
+The full CIP has not been built there yet.
 
 ## 1. Equipment
 
@@ -18,7 +18,7 @@ marked *planned* are specified here and not coded yet.
  caustic--XV-102--+--> [ T-100 tank ] --> P-100 --FT-100--XV-110--> [ V-200 vessel ]
  acid   --XV-103--+     LT-100 TT-100                                 spray ball
  steam  --XV-104--> heater   ^                                            |
-                             |                                       AT-100 TT-101
+           XV-105 --> drain  |                                       AT-100 TT-101
                              +------------------XV-121--------------------+
                                                                           |
                                                  drain <----XV-120--------+
@@ -32,6 +32,7 @@ marked *planned* are specified here and not coded yet.
 | XV-101 | Water fill | 150 L/min |
 | XV-102 / XV-103 | Caustic / acid concentrate dosing | 10 L/min |
 | XV-104 | Steam to the tank heater | 150 kW |
+| XV-105 | Tank bottom drain | 200 L/min |
 | XV-110 | Supply to the vessel | |
 | XV-120 / XV-121 | Return to drain / return to tank | |
 | LT-100, TT-100 | Tank volume, tank temperature | |
@@ -44,10 +45,12 @@ All valves are spring-return and fail closed. FALSE is always the safe output.
 
 | ISA-88 level | Here |
 |---|---|
-| Process cell / unit | CIP skid (`FB_CipControl`) |
-| Equipment phase | Pre-rinse (`FB_PhasePreRinse`), others *planned* |
+| Unit | CIP skid (`FB_CipControl`) |
+| Recipe | `FB_RecipeCip`, a sequential function chart with one step per phase |
+| Phase | `FB_PhaseRinse` (used three times), `FB_PhaseWash` (used twice) |
+| Phase state engine | `FB_PhaseCore`, inside every phase |
+| Equipment and interlocks | `FB_Equipment` |
 | Control module | `FB_Valve`, `FB_Pump` |
-| Phase state engine | `FB_PhaseCore`, reused by every phase |
 
 A phase never writes an output. It asks for something (`ST_SkidRequest`), the
 interlocks decide, and the control modules drive the field.
@@ -56,38 +59,58 @@ interlocks decide, and the control modules drive the field.
 
 | # | Phase | Path | Main parameters | Ends when |
 |---|---|---|---|---|
-| 1 | Pre-rinse | once through, to drain | 300 L of water, ambient, 80 % pump speed | volume reached and vessel drained |
-| 2 | Caustic wash (*planned*) | recirculation | NaOH 1 % w/v, 75 degC, 10 min | time at temperature and conductivity reached |
-| 3 | Intermediate rinse (*planned*) | to drain | water, ambient | return conductivity below 1 mS/cm |
-| 4 | Acid wash (*planned*) | recirculation | HNO3 0.5 % w/v, 60 degC, 5 min | time at temperature and conductivity reached |
-| 5 | Final rinse (*planned*) | to drain | water, ambient | return conductivity below 0.02 mS/cm for 60 s |
+| 1 | Pre-rinse | once through, to drain | water, 300 L | volume sent |
+| 2 | Caustic wash | recirculation | NaOH, 48 mS/cm (about 1 % w/v), 75 degC | 600 s in range |
+| 3 | Intermediate rinse | to drain | water, at least 200 L | return below 1 mS/cm for 10 s |
+| 4 | Acid wash | recirculation | HNO3, 26 mS/cm (about 0.5 % w/v), 60 degC | 300 s in range |
+| 5 | Final rinse | to drain | water, at least 300 L | return below 0.02 mS/cm for 60 s |
+
+A full run takes about 45 simulated minutes and 1,600 L of water.
 
 In the wash phases the clock runs only while temperature, flow and conductivity
 are all in range. Time out of range does not count as cleaning.
 
-### Pre-rinse steps
+### Rinse steps
 
 | Step | Action | Moves on when | Fault if it does not |
 |---|---|---|---|
-| 0 | Fill T-100 | 200 L reached | `FILL_TIMEOUT` after 180 s |
+| 0 | Empty T-100, in case a phase or an abort left something | below 3 L | `EMPTY_TIMEOUT` |
+| 5 | Fill T-100 | fill level reached | `FILL_TIMEOUT` |
 | 10 | Open XV-110 and XV-120 | both confirmed open | `VALVE_FAULT` after 5 s |
-| 20 | Run P-100, top up between 150 and 250 L | 300 L sent | `LOW_FLOW` after 10 s below 70 L/min |
+| 20 | Run P-100 and keep topping up | volume sent and conductivity reached | `LOW_FLOW`, or `NOT_CLEAN` after 1,500 L |
 | 30 | Pump off, drain the vessel | 45 s | |
+| 40 | Close everything | every valve confirmed closed | `VALVE_FAULT` |
 
-`PATH_TIMEOUT` (15 s) backs up the valve travel fault in step 10 and in RESTARTING.
+### Wash steps
+
+| Step | Action | Moves on when | Fault if it does not |
+|---|---|---|---|
+| 0, 5 | Empty and fill T-100 | as in a rinse | as in a rinse |
+| 10 | Open XV-110 and XV-121 | both confirmed open | `VALVE_FAULT` after 5 s |
+| 20 | Circulate and dose in pulses: 5 s of dosing, 25 s of mixing | conductivity reached | `DOSE_TIMEOUT` |
+| 25 | Heat | temperature, conductivity and flow in range | `HEAT_TIMEOUT` |
+| 30 | Wash | wash time complete | `WASH_TIMEOUT` |
+| 40 | Empty the vessel and the tank | 45 s and below 3 L | `EMPTY_TIMEOUT` |
+| 50 | Close everything | every valve confirmed closed | `VALVE_FAULT` |
+
+Dosing is pulsed because the return probe sees the chemical only after it has
+crossed the vessel. Dosing until the probe reads the target would overshoot.
 
 ## 4. Interlocks
 
 They act on the equipment whatever the phase asks for.
 
-| # | Protects against | Condition | Action | Status |
-|---|---|---|---|---|
-| I1 | Pump running dry | LT-100 at or below 30 L | P-100 off | tested |
-| I2 | Pump against a closed line | XV-110 not open, or no return valve open | P-100 off | tested |
-| I3 | Tank overflow | LT-100 at or above 450 L | XV-101 closed | tested |
-| I4 | Dirty rinse reaching the tank | the other return valve is not closed | XV-120 / XV-121 stays closed | coded, not tested until the first wash phase uses XV-121 |
-| I5 | Mixing caustic and acid | the other chemical is still in the tank | XV-102 / XV-103 stays closed | *planned* |
-| I6 | Heating without liquid | LT-100 below 100 L | XV-104 closed | *planned* |
+| # | Protects against | Condition | Action |
+|---|---|---|---|
+| I1 | Pump running dry | LT-100 at or below 30 L | P-100 off |
+| I2 | Pump against a closed line | XV-110 not open, or no return valve open | P-100 off |
+| I3 | Tank overflow | LT-100 at or above 450 L | XV-101, XV-102, XV-103 closed |
+| I4 | Dirty rinse reaching the tank | the other return valve is not closed | XV-120 / XV-121 stays closed |
+| I5 | Mixing caustic and acid | the other one was dosed and the tank has not been emptied through XV-105 since | XV-102 / XV-103 stays closed |
+| I6 | Heating without liquid or flow | LT-100 at or below 100 L, or P-100 stopped | XV-104 closed |
+| I7 | Water running straight to drain | XV-101 and XV-105 requested together | only one opens |
+
+Each one has a test that fails when the interlock is removed.
 
 Known limit: I3 cannot stop water if XV-101 is mechanically stuck open. A real skid
 needs an overflow line or a second shut-off valve.
@@ -130,10 +153,29 @@ Design decisions:
 
 ISA-88 defines the batch structure and the procedural states used here in the
 phases. PackML (ISA-TR88.00.02) applies the same ideas to packaging machines, with
-its own states such as EXECUTE and SUSPENDED. The plan is ISA-88 in the phases and
-PackML states only at skid level, as the interface to the rest of the line (*planned*).
+its own states such as EXECUTE and SUSPENDED. Here the phases use
+ISA-88, and the skid reports its own state with PackML names and numbers, as the
+interface to the rest of the line.
 
-## 6. Time
+| Active phase | Skid (PackML) |
+|---|---|
+| no phase | IDLE |
+| RUNNING, or between two phases | EXECUTE |
+| HOLDING, HELD, RESTARTING | HOLDING, HELD, UNHOLDING |
+| STOPPING, STOPPED, ABORTING, ABORTED | the same names |
+| the fifth phase has completed | COMPLETE |
+
+Two simplifications: Reset goes from ABORTED straight to IDLE, where PackML asks for
+Clear first, and the short STARTING, COMPLETING and RESETTING states are not shown.
+
+
+## 6. Alarms
+
+Seven alarms: valve, pump, low flow, pump interlock, rinse not clean, step timeout and
+tank level high. An alarm sounds the horn until it is acknowledged. Acknowledging does
+not clear it: the cause must also be gone, which for a latched fault needs Reset.
+
+## 7. Time
 
 Every scan stands for 0.1 s. To go faster, the program runs several complete scans
 in one task cycle. The control logic and the simulated plant see the same time step

@@ -5,6 +5,7 @@ PROGRAM PRG_Main
 VAR
     fbControl : FB_CipControl;
     fbSim : FB_CipSim;
+    fbAlarms : FB_CipAlarms;
     iSpeedUp : INT := 10;
     i : INT;
     xCmdStart : BOOL;           // operator commands
@@ -13,6 +14,7 @@ VAR
     xCmdStop : BOOL;
     xCmdAbort : BOOL;
     xCmdReset : BOOL;
+    xCmdAck : BOOL;             // acknowledge alarms
 END_VAR
 
 FOR i := 1 TO LIMIT(1, iSpeedUp, 100) DO
@@ -25,5 +27,9 @@ FOR i := 1 TO LIMIT(1, iSpeedUp, 100) DO
         xAbort := xCmdAbort,
         xReset := xCmdReset,
         stIn := fbSim.stIn);
+    fbAlarms(
+        eFault := fbControl.eFault,
+        rLevel_L := fbSim.stIn.rLT100_L,
+        xAck := xCmdAck);
 END_FOR
 END_PROGRAM

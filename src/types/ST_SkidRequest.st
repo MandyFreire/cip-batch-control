@@ -2,6 +2,10 @@
 TYPE ST_SkidRequest :
 STRUCT
     xFill : BOOL;
+    xCaustic : BOOL;
+    xAcid : BOOL;
+    xSteam : BOOL;
+    xEmptyTank : BOOL;
     xSupply : BOOL;
     xDrain : BOOL;
     xRecirc : BOOL;
