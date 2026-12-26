@@ -4,11 +4,11 @@ ISA-88 batch control of a clean-in-place (CIP) skid in Structured Text for CODES
 with a simulated process to run it against.
 
 **Status: work in progress.** The full CIP runs against the simulated skid: five
-phases, recipe in SFC, interlocks, PackML skid states and alarms. It passes all 162
-checks in the interpreter in `tools/`. The first version, with the pre-rinse only, was
-also built and tested with the CODESYS 3.5 SP15 compiler (3.5.15.50) inside Altus
-MasterTool IEC XE 3.34. The full version has not been built there yet. Nothing has run
-in the standard CODESYS Development System or on a real PLC.
+phases, recipe in SFC, interlocks, PackML skid states and alarms. It builds with the
+CODESYS 3.5 SP15 compiler (3.5.15.50) inside Altus MasterTool IEC XE 3.34, with 0
+errors and 0 warnings. All 162 checks pass there in simulation mode, and in the
+interpreter in `tools/`. Nothing has run in the standard CODESYS Development System or
+on a real PLC.
 
 ## What is here
 
@@ -45,5 +45,4 @@ The recipe chart is kept as text in `src/control/FB_RecipeCip.st`.
 
 ## Next
 
-- Build and test the full version in CODESYS
 - Operator screen

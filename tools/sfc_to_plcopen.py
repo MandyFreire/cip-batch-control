@@ -74,6 +74,17 @@ def dedent(code):
     return "\n".join(l[margin:] for l in lines)
 
 
+def flag_settings(text):
+    """Marks the SFC flags the block declares itself as used, not auto-declared."""
+    flags = re.findall(r"^\s*SFC(Init|Reset|Pause)\s*:\s*BOOL", text, re.M)
+    return ('<addData><data name="http://www.3s-software.com/plcopenxml/sfcsettings" '
+            'handleUnknown="implementation"><SFCSettings><LibTitle>IecSfc</LibTitle>'
+            '<LibCompany>System</LibCompany><LibVersion>3.4.2.0</LibVersion>'
+            '<LibNamespace>IecSfc</LibNamespace><CalcActiveTransOnly>false</CalcActiveTransOnly>'
+            '<UseDefaults>false</UseDefaults><Flags>%s</Flags></SFCSettings></data></addData>'
+            % "".join('<%s Declare="false" Use="true"/>' % f for f in flags))
+
+
 def build_xml(text):
     name = re.search(r"^FUNCTION_BLOCK\s+(\w+)", text, re.M).group(1)
     steps, initial, moves, actions = parse(text)
@@ -83,8 +94,8 @@ def build_xml(text):
     chart, ident, previous = [], 0, None
     for k, step in enumerate(order):
         y = 2 + k * 2 * DY
-        step_id, trans_id, block_id = ident, ident + 1, ident + 2
-        ident += 3
+        step_id, trans_id, block_id, cond_id = ident, ident + 1, ident + 2, ident + 3
+        ident += 4
         link = ""
         if previous is not None:
             link = '<connectionPointIn><connection refLocalId="%d"/></connectionPointIn>' % previous
@@ -103,11 +114,16 @@ def build_xml(text):
                     '<action localId="%d" qualifier="N"><relPosition x="0" y="0"/>'
                     '<reference name="%s"/></action>' % (block_id, a))
             chart.append("</actionBlock>")
+        # CODESYS reads the condition from a connected inVariable, not from inline ST.
+        chart.append(
+            '<inVariable localId="%d"><position x="%d" y="%d"/><connectionPointOut/>'
+            '<expression>%s</expression></inVariable>' % (
+                cond_id, X - 10, y + DY, escape(moves[step][1])))
         chart.append(
             '<transition localId="%d"><position x="%d" y="%d"/><connectionPointIn>'
-            '<connection refLocalId="%d"/></connectionPointIn><condition><inline name="">%s'
-            '</inline></condition></transition>' % (
-                trans_id, X, y + DY, step_id, st(moves[step][1])))
+            '<connection refLocalId="%d" formalParameter="sfc"/></connectionPointIn>'
+            '<condition><connectionPointIn><connection refLocalId="%d"/></connectionPointIn>'
+            '</condition></transition>' % (trans_id, X, y + DY, step_id, cond_id))
         previous = trans_id
     chart.append(
         '<jumpStep localId="%d" targetName="%s"><position x="%d" y="%d"/><connectionPointIn>'
@@ -127,7 +143,7 @@ def build_xml(text):
     out += ["</interface>", "<actions>"]
     for a, code in actions:
         out.append('<action name="%s"><body>%s</body></action>' % (a, st(dedent(code))))
-    out += ["</actions>", "<body><SFC>"] + chart + ["</SFC></body>", "</pou>",
+    out += ["</actions>", "<body><SFC>"] + chart + ["</SFC></body>", flag_settings(text), "</pou>",
             "</pous></types>", "<instances><configurations/></instances>", "</project>"]
     return "\n".join(out) + "\n"
 
