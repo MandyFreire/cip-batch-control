@@ -1,0 +1,29 @@
+// Runs the controller against the simulated skid.
+// Call it from a cyclic task of 100 ms. iSpeedUp runs several complete scans
+// per task cycle, so the plant goes faster while each scan still means 0.1 s.
+PROGRAM PRG_Main
+VAR
+    fbControl : FB_CipControl;
+    fbSim : FB_CipSim;
+    iSpeedUp : INT := 10;
+    i : INT;
+    xCmdStart : BOOL;           // operator commands
+    xCmdHold : BOOL;
+    xCmdRestart : BOOL;
+    xCmdStop : BOOL;
+    xCmdAbort : BOOL;
+    xCmdReset : BOOL;
+END_VAR
+
+FOR i := 1 TO LIMIT(1, iSpeedUp, 100) DO
+    fbSim(stOut := fbControl.stOut);
+    fbControl(
+        xStart := xCmdStart,
+        xHold := xCmdHold,
+        xRestart := xCmdRestart,
+        xStop := xCmdStop,
+        xAbort := xCmdAbort,
+        xReset := xCmdReset,
+        stIn := fbSim.stIn);
+END_FOR
+END_PROGRAM
