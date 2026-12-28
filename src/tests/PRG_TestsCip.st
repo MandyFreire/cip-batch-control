@@ -640,11 +640,20 @@ FOR i := 1 TO iScansPerCycle DO
                             sName := 'Interlock: return valves: return to tank stays closed while the drain is open');
                         xNext := TRUE;
                     11:
+                        stRequest.xDrain := FALSE;  // the drain starts to close, it is not closed yet
+                        xNext := TRUE;
+                    12:
+                        xNext := rTimer_s >= 1.0;
+                    13:
+                        fbCheck(xOk := fbSim.stIn.xXV121_Closed AND NOT fbSim.stIn.xXV120_Closed,
+                            sName := 'Interlock: return valves: return waits until the drain has closed');
+                        xNext := TRUE;
+                    14:
                         stRequest.xRecirc := FALSE;
                         stRequest.xDrain := FALSE;
                         xDirect := FALSE;
                         xNext := TRUE;
-                    12:
+                    15:
                         xNext := rTimer_s >= 3.0;
                 ELSE
                     IF iStep < 1000 THEN
