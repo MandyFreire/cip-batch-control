@@ -7,7 +7,7 @@ Setpoints are design assumptions for a simulation. In a real plant they come fro
 cleaning validation.
 
 **Status.** Everything described here is implemented. It builds in CODESYS 3.5 SP22
-Patch 6 (0 errors, 0 warnings) and passes all 168 checks in simulation mode and in
+Patch 6 (0 errors, 0 warnings) and passes all 169 checks in simulation mode and in
 `tools/`.
 
 ## 1. Equipment

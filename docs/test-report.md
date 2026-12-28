@@ -8,7 +8,7 @@ Structured Text (`src/tests`), so the same tests run in CODESYS and in Python.
 
 | Environment | Checks | Result |
 |---|---|---|
-| CODESYS 3.5 SP22 Patch 6 (3.5.22.60, 64 bit), simulation mode | 168 | 168 passed. The 169th check is newer and has not run there yet |
+| CODESYS 3.5 SP22 Patch 6 (3.5.22.60, 64 bit), simulation mode | 169 | 169 passed |
 | Python interpreter in `tools/` | 169 | 169 passed |
 | Altus MasterTool IEC XE 3.34 (CODESYS 3.5.15.50 compiler), simulation mode, version without the screen | 162 | 162 passed |
 

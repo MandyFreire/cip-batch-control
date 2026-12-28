@@ -36,9 +36,8 @@ with different parameters.
 
 ## Results
 
-The project builds in CODESYS 3.5 SP22 Patch 6 with 0 errors and 0 warnings. 168 of the
-169 checks have run there in simulation mode, and all passed. The newest one has run
-only in Python, where all 169 pass.
+The project builds in CODESYS 3.5 SP22 Patch 6 with 0 errors and 0 warnings. All 169
+checks pass there in simulation mode, and in Python.
 
 27 bugs were put in the code on purpose, one at a time. The tests catch all 27.
 
