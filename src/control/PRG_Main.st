@@ -6,6 +6,7 @@ VAR
     fbControl : FB_CipControl;
     fbSim : FB_CipSim;
     fbAlarms : FB_CipAlarms;
+    fbTexts : FB_OperatorTexts;
     iSpeedUp : INT := 10;
     i : INT;
     xCmdStart : BOOL;           // operator commands
@@ -32,4 +33,9 @@ FOR i := 1 TO LIMIT(1, iSpeedUp, 100) DO
         rLevel_L := fbSim.stIn.rLT100_L,
         xAck := xCmdAck);
 END_FOR
+fbTexts(
+    eState := fbControl.eState,
+    eFault := fbControl.eFault,
+    iPhase := fbControl.iPhase,
+    iStep := fbControl.iStep);
 END_PROGRAM

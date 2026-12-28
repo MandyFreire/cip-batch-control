@@ -15,6 +15,9 @@ VAR_OUTPUT
     eState : E_PackMLState := E_PackMLState.IDLE;
     eFault : E_FaultCode := E_FaultCode.NONE;
     iPhase : INT;               // 0 idle, 1..5 running phase, 6 complete
+    iStep : INT;                // step of the active phase
+    rWashed_s : REAL;           // valid wash time, 0 outside a wash phase
+    rWashTarget_s : REAL;
 END_VAR
 VAR
     fbRecipe : FB_RecipeCip;
@@ -137,27 +140,39 @@ fbFinalRinse(
     stParams := stRecipe.stFinalRinse,
     stStatus := fbEquipment.stStatus);
 
+iStep := 0;
+rWashed_s := 0.0;
+rWashTarget_s := 0.0;
 CASE iPhase OF
     1:
         ePhase := fbPreRinse.eState;
         eFault := fbPreRinse.eFault;
         stRequest := fbPreRinse.stRequest;
+        iStep := fbPreRinse.iStep;
     2:
         ePhase := fbCaustic.eState;
         eFault := fbCaustic.eFault;
         stRequest := fbCaustic.stRequest;
+        iStep := fbCaustic.iStep;
+        rWashed_s := fbCaustic.rWashed_s;
+        rWashTarget_s := stRecipe.stCaustic.rWashTime_s;
     3:
         ePhase := fbInterRinse.eState;
         eFault := fbInterRinse.eFault;
         stRequest := fbInterRinse.stRequest;
+        iStep := fbInterRinse.iStep;
     4:
         ePhase := fbAcid.eState;
         eFault := fbAcid.eFault;
         stRequest := fbAcid.stRequest;
+        iStep := fbAcid.iStep;
+        rWashed_s := fbAcid.rWashed_s;
+        rWashTarget_s := stRecipe.stAcid.rWashTime_s;
     5:
         ePhase := fbFinalRinse.eState;
         eFault := fbFinalRinse.eFault;
         stRequest := fbFinalRinse.stRequest;
+        iStep := fbFinalRinse.iStep;
 ELSE
     ePhase := E_PhaseState.IDLE;
     eFault := E_FaultCode.NONE;

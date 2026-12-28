@@ -13,7 +13,8 @@ def main():
         print("BUILD ERROR", e)
         return 2
     total = lib.new("PRG_Tests")
-    parts = [lib.new("PRG_TestsRinse"), lib.new("PRG_TestsCip")]
+    parts = [lib.new("PRG_TestsRinse"), lib.new("PRG_TestsCip"),
+             lib.new("PRG_TestsScreen")]
     seen = {}
     for p in parts:
         p.iScansPerCycle = 1  # so that no result is missed

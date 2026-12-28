@@ -6,9 +6,9 @@ document describes the simulated skid, its recipe, its interlocks and its states
 Setpoints are design assumptions for a simulation. In a real plant they come from
 cleaning validation.
 
-**Status.** Everything described here is implemented, except the operator screen. It
-builds with the CODESYS 3.5.15.50 compiler in Altus MasterTool IEC XE 3.34 (0 errors,
-0 warnings) and passes all 162 checks in its simulation mode and in `tools/`.
+**Status.** Everything described here is implemented. It builds in CODESYS 3.5 SP22
+Patch 6 (0 errors, 0 warnings) and passes all 168 checks in simulation mode and in
+`tools/`.
 
 ## 1. Equipment
 
@@ -179,3 +179,21 @@ not clear it: the cause must also be gone, which for a latched fault needs Reset
 Every scan stands for 0.1 s. To go faster, the program runs several complete scans
 in one task cycle. The control logic and the simulated plant see the same time step
 at any speed, so an accelerated run gives the same result as a slow one.
+
+## 8. Operator screen
+
+One screen, in the style of ISA-101: grey is normal, white means open or running, and
+colour is kept for what needs attention.
+
+| Colour | Meaning |
+|---|---|
+| amber skid state | any state other than IDLE, EXECUTE or COMPLETE |
+| red fault box | a fault is latched |
+| red alarm row | active, not acknowledged |
+| red outline on an alarm row | active, acknowledged |
+| amber alarm row | cause gone, not acknowledged |
+
+A button writes its command only while it is pressed. The screen reads and writes
+`PRG_Main` only.
+
+![A pump fault holds the caustic wash](images/operator-screen-fault.jpg)

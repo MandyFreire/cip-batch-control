@@ -32,6 +32,7 @@ from sfc_to_plcopen import build_xml, has_sfc  # noqa: E402
 
 TASK_INTERVAL_MS = "100"
 TEST_TIMEOUT_S = 900
+STANDARD_LIBRARY = "Standard, * (System)"
 
 # Tried in this order. The newest installed version is used.
 DEVICES = [
@@ -102,6 +103,13 @@ def find_plc(project):
     return [o for o in project.get_children(False) if o.is_device][0]
 
 
+def add_standard_library(app):
+    """R_TRIG lives here. Projects made by a wizard already have it."""
+    libraries = app.get_library_manager()
+    if not any(re.match(r"#?Standard(,|$)", name) for name in libraries.get_libraries()):
+        libraries.add_placeholder("Standard", STANDARD_LIBRARY)
+
+
 def import_sfc(app, folder, name, declaration, xml):
     file_name = os.path.join(folder, name + ".xml")
     with io.open(file_name, "w", encoding="utf-8") as f:
@@ -124,6 +132,7 @@ def create_project(path, base, report):
     report.line("Device: type %s, id %s, version %s" % (plc.type, plc.id, plc.version))
     app = project.active_application
 
+    add_standard_library(app)
     count = 0
     for name, kind, declaration, implementation in read_sources():
         if kind == "SFC":
@@ -151,6 +160,12 @@ def create_project(path, base, report):
     task.interval_unit = "ms"
     task.pous.add("PRG_Main")
     task.pous.add("PRG_Tests")
+    if hasattr(app, "create_visualobject"):
+        import operator_screen
+        report.line("Screen created: %s" % operator_screen.draw(
+            app, VisualElementType, InputActionEventType, os.path.dirname(path)))
+    else:
+        report.line("Screen left out: this version cannot create one by script")
     project.save()
     return project, app
 
