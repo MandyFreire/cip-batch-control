@@ -1,5 +1,7 @@
 # CIP batch control
 
+**Primeira vez por aqui?** Comece pelo [COMECE_AQUI.md](COMECE_AQUI.md). Em 5 minutos, só com Python, você roda as 169 verificações no seu computador. *(First time here? This step-by-step guide is in Portuguese.)*
+
 ISA-88 batch control of a clean-in-place (CIP) skid, written in Structured Text and SFC
 for CODESYS. A simulated process stands in for the plant, so everything here can be run
 on a normal computer.
